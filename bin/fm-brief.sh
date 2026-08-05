@@ -326,6 +326,10 @@ The report is the only thing that survives, so anything worth keeping must be in
    known external wait you expect to clear on its own (an upstream release, a rate-limit reset):
    firstmate then leaves your idle pane alone and rechecks it on a long cadence instead of
    treating it as a possible wedge. Use \`blocked:\` when you are stuck and need help.
+   A long-running background job you started and are waiting on is exactly such a known external
+   wait: append \`$PAUSED_VERB: {why}\` the moment you start it or park on it, so firstmate never has
+   to hand-verify you are still alive. Parking at a gate awaiting an escalated decision is different:
+   append \`needs-decision:\` per rule 6 the moment you park there, never silently.
 5. If you hit the same obstacle twice, append \`blocked: {why}\` and stop; firstmate will help.
 6. If a decision belongs to a human (product choices, destructive actions),
    append \`needs-decision: {summary of options}\` and stop. Firstmate will reply with the decision.
@@ -396,6 +400,8 @@ Two firstmate-specific rules layer on top of that guidance:
   Firstmate applies the authority contract in its \`AGENTS.md\` and obtains any required captain decision.
   When the decision comes back, feed it to the gate with \`no-mistakes axi respond\` and let the pipeline apply it - do not route the question to "the user" or implement the fix yourself.
 - Avoid \`--yes\`: it would silently bypass firstmate's authority check and any required captain escalation.
+- Before starting the run, execute the targeted tests that cover the files you changed; never run the full local test suite as a routine step.
+  Start the run itself with \`--skip test\` on \`no-mistakes axi run\`: that flag skips the step outright rather than narrowing it, so your own targeted run is what stands between a broken test and CI, not the pipeline.
 
 After /no-mistakes reports CI green (the CI-ready return point - do not wait for it to keep monitoring in the background until merge), append \`done: PR {url} checks green\` and stop. You are finished.
 EOF
@@ -441,6 +447,11 @@ $RULE1
    known external wait you expect to clear on its own (an upstream release, a rate-limit reset,
    a scheduled window): firstmate then leaves your idle pane alone and rechecks it on a long
    cadence instead of treating it as a possible wedge. Use \`blocked:\` when you are stuck and need help.
+   A long-running background job you started and are waiting on - a validation run, a long build -
+   is exactly such a known external wait: append \`$PAUSED_VERB: {why}\` the moment you start it or
+   park on it, so firstmate never has to hand-verify you are still alive.
+   Parking at a gate awaiting an escalated decision is different: append \`needs-decision:\` per
+   rule 6 the moment you park there, never silently.
 5. If you hit the same obstacle twice, append \`blocked: {why}\` and stop; firstmate will help.
 6. If a decision belongs above the implementation worker (product choices, destructive actions, ask-user findings),
    append \`needs-decision: {summary of options}\` and stop. Firstmate will apply the configured authority and reply with the decision.

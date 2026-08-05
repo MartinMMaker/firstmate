@@ -688,6 +688,81 @@ test_scout_and_secondmate_load_decision_hold_policy() {
   pass "fm-brief.sh: investigation and visual-review completions load the shared decision policy"
 }
 
+# Change 1 (2026-08-05): the no-mistakes validation run now starts with
+# `--skip test`, which skips that step outright rather than narrowing it. The
+# only thing that then catches a broken test before CI is the worker's own
+# targeted run, so the no-mistakes DOD must require it. direct-PR and
+# local-only never invoke the pipeline at all, so this requirement is scoped
+# to the no-mistakes DOD only and must not leak into the faster paths.
+test_no_mistakes_dod_requires_targeted_tests() {
+  local home id brief
+  home="$TMP_ROOT/targeted-tests-home"
+  mkdir -p "$home/data"
+
+  id="brief-targeted-tests-e1"
+  FM_HOME="$home" "$ROOT/bin/fm-brief.sh" "$id" some-proj --mode no-mistakes >/dev/null 2>&1
+  brief="$home/data/$id/brief.md"
+  assert_present "$brief" "brief was not scaffolded"
+  assert_grep "execute the targeted tests that cover the files you changed" "$brief" \
+    "no-mistakes DOD did not require targeted tests before starting the run"
+  assert_grep "never run the full local test suite as a routine step" "$brief" \
+    "no-mistakes DOD did not forbid the routine full local sweep"
+  # shellcheck disable=SC2016  # single quotes are deliberate: the flag must stay literal
+  assert_grep '`--skip test`' "$brief" \
+    "no-mistakes DOD did not require starting the run with --skip test"
+
+  id="brief-targeted-tests-e2"
+  FM_HOME="$home" "$ROOT/bin/fm-brief.sh" "$id" some-proj --mode direct-PR >/dev/null 2>&1
+  assert_no_grep "execute the targeted tests that cover the files you changed" "$home/data/$id/brief.md" \
+    "direct-PR brief must not carry the no-mistakes-only targeted-test requirement"
+
+  id="brief-targeted-tests-e3"
+  FM_HOME="$home" "$ROOT/bin/fm-brief.sh" "$id" some-proj --mode local-only >/dev/null 2>&1
+  assert_no_grep "execute the targeted tests that cover the files you changed" "$home/data/$id/brief.md" \
+    "local-only brief must not carry the no-mistakes-only targeted-test requirement"
+  pass "fm-brief.sh: no-mistakes DOD requires targeted tests and forbids the full local sweep"
+}
+
+# Change 2 (2026-08-05): workers repeatedly started a long background run or
+# parked at a gate without a status line, so a live worker was reported as a
+# possible wedge again and again. The ship and scout status contracts now say
+# explicitly that a running background job is a paused: case and a parked
+# gate is a needs-decision: case. The secondmate charter's own status section
+# is untouched: a secondmate never runs the no-mistakes pipeline itself, so it
+# never parks at one of its gates.
+test_background_job_and_gate_are_explicit_status_cases() {
+  local home brief
+  home="$TMP_ROOT/background-gate-home"
+  mkdir -p "$home/data"
+
+  FM_HOME="$home" "$ROOT/bin/fm-brief.sh" brief-bgjob-f1 some-proj --mode no-mistakes >/dev/null 2>&1
+  brief="$home/data/brief-bgjob-f1/brief.md"
+  assert_grep "A long-running background job you started and are waiting on" "$brief" \
+    "ship brief did not name a running background job as a paused: case"
+  # shellcheck disable=SC2016  # single quotes are deliberate: the flag must stay literal
+  assert_grep 'append `paused: {why}` the moment you start it or' "$brief" \
+    "ship brief did not require a status line the moment a background job starts"
+  assert_grep "Parking at a gate awaiting an escalated decision is different" "$brief" \
+    "ship brief did not distinguish a parked gate from a background wait"
+  # shellcheck disable=SC2016  # single quotes are deliberate: the state name must stay literal
+  assert_grep 'append `needs-decision:` per' "$brief" \
+    "ship brief did not require needs-decision the moment it parks at a gate"
+
+  FM_HOME="$home" "$ROOT/bin/fm-brief.sh" brief-bgjob-f2 some-proj --scout >/dev/null 2>&1
+  brief="$home/data/brief-bgjob-f2/brief.md"
+  assert_grep "A long-running background job you started and are waiting on" "$brief" \
+    "scout brief did not name a running background job as a paused: case"
+  assert_grep "Parking at a gate awaiting an escalated decision is different" "$brief" \
+    "scout brief did not distinguish a parked gate from a background wait"
+
+  FM_SECONDMATE_CHARTER='x' FM_HOME="$home" \
+    "$ROOT/bin/fm-brief.sh" brief-bgjob-f3 --secondmate --no-projects >/dev/null 2>&1
+  brief="$home/data/brief-bgjob-f3/brief.md"
+  assert_no_grep "A long-running background job you started and are waiting on" "$brief" \
+    "secondmate charter status section changed; it must remain untouched"
+  pass "fm-brief.sh: background jobs and parked gates are explicit paused/needs-decision status cases"
+}
+
 # Scout and secondmate paths still scaffold well-formed briefs.
 test_scout_and_secondmate_scaffold() {
   local brief
@@ -727,4 +802,6 @@ test_secondmate_marked_request_reporting_contract
 test_secondmate_directory_paths_are_absolute_and_output_is_stable
 test_pause_verb_override_renders_all_brief_scaffolds
 test_scout_and_secondmate_load_decision_hold_policy
+test_no_mistakes_dod_requires_targeted_tests
+test_background_job_and_gate_are_explicit_status_cases
 test_scout_and_secondmate_scaffold
