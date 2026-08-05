@@ -29,7 +29,10 @@ new_home() {
   printf '%s\n' "$home"
 }
 
-run_spawn() {
+# run_raw_spawn <home> <arg>...: the spawn call exactly as typed, with no
+# delivery contract appended. Scout and secondmate spawns refuse --mode/--yolo,
+# so they cannot go through run_spawn below.
+run_raw_spawn() {
   local home=$1
   shift
   FM_ROOT_OVERRIDE='' \
@@ -39,7 +42,13 @@ run_spawn() {
     FM_PROJECTS_OVERRIDE='' \
     FM_CONFIG_OVERRIDE='' \
     FM_SPAWN_NO_GUARD=1 \
-    "$SPAWN" "$@" "projects/alpha" --mode no-mistakes --yolo off 2>&1
+    "$SPAWN" "$@" 2>&1
+}
+
+run_spawn() {
+  local home=$1
+  shift
+  run_raw_spawn "$home" "$@" "projects/alpha" --mode no-mistakes --yolo off
 }
 
 # fm-spawn.sh's positional order is <id> <project>, so build the call with id
@@ -127,6 +136,41 @@ test_multi_value_cap_config_is_refused() {
   pass "a config/concurrency-cap holding more than one value is refused, not silently joined"
 }
 
+test_non_positive_cap_config_is_refused() {
+  local home out bad n=0
+  home=$(new_home non-positive-cap)
+  # A cap of zero would silently disable every spawn, and a leading zero reads
+  # as octal to a human even though the shell compares it as decimal, so both
+  # are refused rather than guessed at.
+  for bad in 0 007 -1; do
+    n=$((n + 1))
+    printf '%s\n' "$bad" > "$home/config/concurrency-cap"
+    out=$(run_ship_spawn "$home" "newid-nonpositive-d5f$n")
+    assert_contains "$out" "config/concurrency-cap" "a cap of '$bad' was not refused by name"
+    assert_contains "$out" "positive whole number" "a cap of '$bad' did not explain the required format"
+    assert_contains "$out" "got '$bad'" "the refusal did not quote back the rejected value '$bad'"
+    assert_not_contains "$out" "no brief at" "a cap of '$bad' must refuse rather than fall back to the default"
+  done
+  pass "zero, leading-zero, and negative config/concurrency-cap values are refused with the offending value named"
+}
+
+test_non_regular_cap_config_is_refused() {
+  local home out
+  home=$(new_home non-regular-cap)
+  ln -s /dev/null "$home/config/concurrency-cap"
+  out=$(run_ship_spawn "$home" newid-symlink-d5d)
+  assert_contains "$out" "config/concurrency-cap" "a symlinked cap config did not name the file"
+  assert_contains "$out" "must be a regular file" "a symlinked cap config did not explain the reason"
+  assert_not_contains "$out" "no brief at" "a symlinked cap config must refuse rather than follow the link"
+
+  rm -f "$home/config/concurrency-cap"
+  mkdir "$home/config/concurrency-cap"
+  out=$(run_ship_spawn "$home" newid-directory-d5e)
+  assert_contains "$out" "must be a regular file" "a directory in place of the cap config was not refused"
+  assert_not_contains "$out" "no brief at" "a directory in place of the cap config must refuse rather than fall back to the default"
+  pass "a symlinked or otherwise non-regular config/concurrency-cap is an actionable error"
+}
+
 test_padded_cap_config_is_accepted() {
   local home out
   home=$(new_home padded-cap)
@@ -180,6 +224,34 @@ test_respawn_of_existing_id_is_exempt() {
   pass "a respawn (recovery) of a task id that already has a meta file is exempt from the cap regardless of count"
 }
 
+test_scout_and_local_secondmate_spawns_are_gated() {
+  local home out
+  # Every kind of work stream costs this machine the same resident memory, so
+  # the ship spawns above are not the whole contract: a scout and a local
+  # secondmate pass through the same choke point and are gated identically.
+  home=$(new_home other-kinds)
+  fill_metas "$home" 5
+  out=$(run_raw_spawn "$home" newid-scout-k12 projects/alpha --scout)
+  assert_not_contains "$out" "$CAP_REACHED" "a scout spawn under the cap should not be refused"
+  assert_contains "$out" "no brief at" "scout spawn under the cap did not proceed to the ordinary next check"
+  out=$(run_raw_spawn "$home" newid-mate-l13 --secondmate)
+  assert_not_contains "$out" "$CAP_REACHED" "a local secondmate spawn under the cap should not be refused"
+  assert_contains "$out" "no firstmate home supplied" "local secondmate spawn under the cap did not proceed to the ordinary next check"
+
+  fill_metas "$home" 6
+  out=$(run_raw_spawn "$home" newid-scout-m14 projects/alpha --scout)
+  assert_contains "$out" "$CAP_REACHED" "a scout spawn at the cap was not refused"
+  assert_not_contains "$out" "no brief at" "a refused scout spawn must not reach the ordinary next check"
+  out=$(run_raw_spawn "$home" newid-mate-n15 --secondmate)
+  assert_contains "$out" "$CAP_REACHED" "a local secondmate spawn at the cap was not refused"
+  assert_not_contains "$out" "no firstmate home supplied" "a refused secondmate spawn must not reach the ordinary next check"
+
+  out=$(run_raw_spawn "$home" newid-scout-o16 projects/alpha --scout --over-cap)
+  assert_contains "$out" "$CAP_NOTICE" "--over-cap did not carry the scout spawn past a reached cap"
+  assert_contains "$out" "no brief at" "an overridden scout spawn did not proceed to the ordinary next check"
+  pass "scout and local secondmate spawns are gated by the same cap and honor --over-cap"
+}
+
 test_batch_forwards_over_cap_to_every_pair() {
   local home out
   home=$(new_home batch-over-cap)
@@ -201,10 +273,13 @@ test_default_cap_refuses_at_six_and_names_count_and_cap
 test_configured_cap_is_honored
 test_invalid_cap_config_is_an_actionable_error
 test_multi_value_cap_config_is_refused
+test_non_positive_cap_config_is_refused
+test_non_regular_cap_config_is_refused
 test_padded_cap_config_is_accepted
 test_remote_secondmate_metas_do_not_hold_local_slots
 test_over_cap_overrides_deliberately_and_visibly
 test_respawn_of_existing_id_is_exempt
+test_scout_and_local_secondmate_spawns_are_gated
 test_batch_forwards_over_cap_to_every_pair
 
 echo '# all fm-concurrency-cap tests passed'

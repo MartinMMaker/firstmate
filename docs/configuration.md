@@ -164,7 +164,8 @@ The helper's header owns exact parsing, publication, and report output mechanics
 
 `config/concurrency-cap` bounds how many work streams this home spawns at once: a ship or scout crewmate, or a local secondmate, each holding a process that measurably costs hundreds of megabytes of resident memory on the launching machine.
 [`bin/fm-spawn.sh`](../bin/fm-spawn.sh) is the single choke point every such spawn passes through, and it is the only place the cap is enforced; there is no separate policy layer, wrapper, or daemon.
-When the file is absent the cap is `6`, the default the captain set after this laptop lost several in-flight validation runs to out-of-memory kills from unbounded concurrency.
+When the file is absent the cap is `6`, the captain's chosen default.
+The cap is enforced rather than advisory because unbounded spawning let the operating system kill in-flight validation runs to reclaim memory.
 A present file must contain one positive whole number and nothing else, with any surrounding whitespace stripped; any other content is an actionable refusal naming the file and the reason, never a silent fallback to the default.
 [`bin/fm-concurrency-cap-lib.sh`](../bin/fm-concurrency-cap-lib.sh) owns parsing that value and counting this home's current in-flight tasks.
 A task counts as in-flight for as long as its `state/<id>.meta` file exists; teardown removes that file, so a task holds its slot from spawn through landing, not merely while its process is briefly busy.
@@ -176,8 +177,8 @@ Batch dispatch (`id=repo` pairs) forwards `--over-cap` to every pair it re-execs
 
 This cap is enforced per home, not per machine: `config/concurrency-cap` lives under each home's own gitignored `config/`, exactly like `config/crew-harness` and `config/backlog-backend`, and is deliberately excluded from `FM_INHERITABLE_CONFIG` (like `config/calm`, a session-local operating choice each home makes for itself) rather than pushed down from the primary.
 Two homes on one machine - a primary and a secondmate, or two independent firstmate installs - therefore each default to 6, and the machine can see up to their sum at once.
-A true machine-wide shared counter would need a coordination point that lives outside any single home's `state/`, which is exactly the kind of separate policy layer this task's brief says not to build, and no such shared location exists in firstmate's home-scoped layout today.
-Given that secondmates are provisioned deliberately and sparingly rather than spawned in bulk, and that each home's cap is visible and independently configurable, an operator running more than one home concurrently on the same machine should lower each home's `config/concurrency-cap` proportionally so their sum stays at or below the measured practical ceiling for that machine.
+A true machine-wide shared counter would need a coordination point outside any single home's `state/`, and firstmate's home-scoped layout deliberately holds no such shared location and no cross-home policy layer to own one.
+An operator running more than one home on the same machine should lower each home's own `config/concurrency-cap` proportionally, so the sum of those caps stays within what that machine can hold.
 
 ## Secondmate routes (data/secondmates.md)
 
