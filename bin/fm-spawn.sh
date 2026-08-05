@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Spawn a direct report: a crewmate in a treehouse or Orca worktree, or a
 # secondmate in its isolated firstmate home.
-# Usage: fm-spawn.sh <task-id> <project-dir> --mode <no-mistakes|direct-PR|local-only> --yolo <on|off> [--harness <name>|harness|launch-command] [--model <name>] [--effort <level>] [--backend <name>]
-#        fm-spawn.sh <task-id> <project-dir> --scout [--harness <name>|harness|launch-command] [--model <name>] [--effort <level>] [--backend <name>]
-#        fm-spawn.sh <task-id> [<firstmate-home>] [--harness <name>|harness|launch-command] [--model <name>] [--effort <level>] [--backend <name>] --secondmate
+# Usage: fm-spawn.sh <task-id> <project-dir> --mode <no-mistakes|direct-PR|local-only> --yolo <on|off> [--harness <name>|harness|launch-command] [--model <name>] [--effort <level>] [--backend <name>] [--over-cap]
+#        fm-spawn.sh <task-id> <project-dir> --scout [--harness <name>|harness|launch-command] [--model <name>] [--effort <level>] [--backend <name>] [--over-cap]
+#        fm-spawn.sh <task-id> [<firstmate-home>] [--harness <name>|harness|launch-command] [--model <name>] [--effort <level>] [--backend <name>] [--over-cap] --secondmate
 #   --mode and --yolo are this task's delivery contract, REQUIRED for every ship
 #   spawn and refused on --scout and --secondmate spawns. Firstmate resolves both
 #   per task at intake (AGENTS.md section 7); data/projects.md holds the captain's
@@ -149,6 +149,15 @@
 #   identity is owned by the parent home that holds its task metadata, while the
 #   pane export happens on the remote host (bin/fm-remote-secondmate-control.sh).
 #   Local spawns never pass it and resolve their own carrier exactly as before.
+#   A task id that has no state/<id>.meta yet is a genuinely new work stream and
+#   is refused once this home already has config/concurrency-cap (default 6)
+#   other in-flight tasks running; docs/configuration.md "Concurrent work-stream
+#   cap" owns the full contract. A task id that already has a meta file - any
+#   respawn, including recovery and the secondmate liveness sweep - is exempt
+#   and never counted or refused. --over-cap must be typed on this exact
+#   invocation to proceed past a reached cap; it is never a standing config
+#   toggle, so an override is always visible in the command that made it and
+#   cannot silently persist into a later, unrelated spawn.
 set -eu
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -199,6 +208,8 @@ SUB_HOME_MARKER=".fm-secondmate-home"
 . "$SCRIPT_DIR/fm-secondmate-nudge-lib.sh"
 # shellcheck source=bin/fm-config-inherit-lib.sh
 . "$SCRIPT_DIR/fm-config-inherit-lib.sh"
+# shellcheck source=bin/fm-concurrency-cap-lib.sh
+. "$SCRIPT_DIR/fm-concurrency-cap-lib.sh"
 # shellcheck source=bin/fm-backend.sh
 . "$SCRIPT_DIR/fm-backend.sh"
 # shellcheck source=bin/fm-gate-refuse-lib.sh
@@ -225,6 +236,7 @@ BACKEND_ARG=
 MODE=
 YOLO=
 TRACEPARENT_ARG=
+OVER_CAP=0
 HARNESS_SET=0
 MODEL_SET=0
 EFFORT_SET=0
@@ -255,6 +267,7 @@ for a in "$@"; do
   case "$a" in
     --scout) KIND=scout ;;
     --secondmate) KIND=secondmate ;;
+    --over-cap) OVER_CAP=1 ;;
     --harness) want_value=harness ;;
     --harness=*) HARNESS_ARG=${a#--harness=}; HARNESS_SET=1 ;;
     --model) want_value=model ;;
@@ -747,6 +760,7 @@ if [ "${#POS[@]}" -gt 0 ] && [ "${POS[0]}" != "$idpart" ] && case "$idpart" in *
   [ -z "$MODEL" ] || shared_args+=(--model "$MODEL")
   [ -z "$EFFORT" ] || shared_args+=(--effort "$EFFORT")
   [ -z "$BACKEND_ARG" ] || shared_args+=(--backend "$BACKEND_ARG")
+  [ "$OVER_CAP" -eq 0 ] || shared_args+=(--over-cap)
   # One delivery contract applies to every pair in a batch, exactly like the shared
   # harness. Each pair still re-validates it against its own brief, so a batch
   # spanning several modes is two invocations rather than a silent mixed dispatch.
@@ -777,6 +791,30 @@ if ! fm_lock_try_acquire "$SPAWN_TASK_LOCK"; then
   exit 1
 fi
 SPAWN_TASK_LOCK_HELD=1
+# Concurrency cap (docs/configuration.md "Concurrent work-stream cap"): a task
+# id that already has a meta file is a respawn - recovery, the secondmate
+# liveness sweep, a manual relaunch - and is exempt so the cap never blocks
+# that work. Only a genuinely new id is gated, and only here, the single
+# choke point every ship, scout, and local secondmate spawn passes through.
+if [ ! -e "$STATE/$ID.meta" ]; then
+  # Called directly, never through $(...): fm_concurrency_cap_value sets
+  # FM_CONCURRENCY_CAP_ERROR/FM_CONCURRENCY_CAP_VALUE as globals, and a
+  # command-substituted call would run it in a subshell that discards them.
+  if ! fm_concurrency_cap_value "$CONFIG" >/dev/null; then
+    echo "error: config/$FM_CONCURRENCY_CAP_FILE: $FM_CONCURRENCY_CAP_ERROR" >&2
+    exit 1
+  fi
+  CONCURRENCY_CAP_VALUE=$FM_CONCURRENCY_CAP_VALUE
+  CONCURRENCY_CAP_COUNT=$(fm_concurrency_cap_current_count "$STATE")
+  if [ "$CONCURRENCY_CAP_COUNT" -ge "$CONCURRENCY_CAP_VALUE" ]; then
+    if [ "$OVER_CAP" -eq 1 ]; then
+      echo "notice: concurrency cap overridden by --over-cap: $CONCURRENCY_CAP_COUNT work stream(s) already running, cap is $CONCURRENCY_CAP_VALUE" >&2
+    else
+      echo "error: concurrency cap reached: $CONCURRENCY_CAP_COUNT work stream(s) already running, cap is $CONCURRENCY_CAP_VALUE (config/$FM_CONCURRENCY_CAP_FILE, default $FM_CONCURRENCY_CAP_DEFAULT). Pass --over-cap on this spawn to proceed deliberately, or wait for one to finish or tear down." >&2
+      exit 1
+    fi
+  fi
+fi
 PROJ=
 ARG3=
 FIRSTMATE_HOME=

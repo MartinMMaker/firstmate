@@ -160,6 +160,25 @@ An inherited `data/captain-shared.md` counts in a secondmate's total but remains
 The internal `/stow` skill curates only the editable local files in that case and reports the primary-owned shared file as a concrete exception if it alone exceeds the budget.
 The helper's header owns exact parsing, publication, and report output mechanics.
 
+## Concurrent work-stream cap (config/concurrency-cap)
+
+`config/concurrency-cap` bounds how many work streams this home spawns at once: a ship or scout crewmate, or a local secondmate, each holding a process that measurably costs hundreds of megabytes of resident memory on the launching machine.
+[`bin/fm-spawn.sh`](../bin/fm-spawn.sh) is the single choke point every such spawn passes through, and it is the only place the cap is enforced; there is no separate policy layer, wrapper, or daemon.
+Absent or `6` (the default the captain set after this laptop lost several in-flight validation runs to out-of-memory kills from unbounded concurrency) is the cap when the file is missing.
+A present file must contain one positive whole number and nothing else, with any surrounding whitespace stripped; any other content is an actionable refusal naming the file and the reason, never a silent fallback to the default.
+[`bin/fm-concurrency-cap-lib.sh`](../bin/fm-concurrency-cap-lib.sh) owns parsing that value and counting this home's current in-flight tasks.
+A task counts as in-flight for as long as its `state/<id>.meta` file exists; teardown removes that file, so a task holds its slot from spawn through landing, not merely while its process is briefly busy.
+The gate applies only to a task id spawning for the first time in this home: a task id that already has a `state/<id>.meta` file is a respawn, and every respawn - ordinary recovery, the session-start secondmate liveness sweep, or a manual relaunch after a stuck pane - is exempt and never counted or refused, so the cap can never block teardown, recovery, supervision, or a wake being handled.
+A remote secondmate route runs its process on the remote host, not this machine, and is never counted or gated by this local cap.
+When a new task id would exceed the cap, `fm-spawn.sh` refuses, printing the current in-flight count and the configured cap.
+Pass `--over-cap` on that exact spawn invocation to proceed anyway; it is a one-shot flag typed on the command that needs it, never a standing config toggle, so every override is visible in the invocation that made it and cannot silently carry into a later, unrelated spawn.
+Batch dispatch (`id=repo` pairs) forwards `--over-cap` to every pair it re-execs, and forwards no other bypass; a batch that reaches the cap partway through refuses the remaining new pairs while the earlier ones it already started keep running.
+
+This cap is enforced per home, not per machine: `config/concurrency-cap` lives under each home's own gitignored `config/`, exactly like `config/crew-harness` and `config/backlog-backend`, and is deliberately excluded from `FM_INHERITABLE_CONFIG` (like `config/calm`, a session-local operating choice each home makes for itself) rather than pushed down from the primary.
+Two homes on one machine - a primary and a secondmate, or two independent firstmate installs - therefore each default to 6, and the machine can see up to their sum at once.
+A true machine-wide shared counter would need a coordination point that lives outside any single home's `state/`, which is exactly the kind of separate policy layer this task's brief says not to build, and no such shared location exists in firstmate's home-scoped layout today.
+Given that secondmates are provisioned deliberately and sparingly rather than spawned in bulk, and that each home's cap is visible and independently configurable, an operator running more than one home concurrently on the same machine should lower each home's `config/concurrency-cap` proportionally so their sum stays at or below the measured practical ceiling for that machine.
+
 ## Secondmate routes (data/secondmates.md)
 
 Persistent secondmate routes live locally in `data/secondmates.md`.
