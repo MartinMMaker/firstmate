@@ -713,12 +713,20 @@ test_no_mistakes_dod_requires_targeted_tests() {
 
   id="brief-targeted-tests-e2"
   FM_HOME="$home" "$ROOT/bin/fm-brief.sh" "$id" some-proj --mode direct-PR >/dev/null 2>&1
-  assert_no_grep "execute the targeted tests that cover the files you changed" "$home/data/$id/brief.md" \
+  brief="$home/data/$id/brief.md"
+  assert_present "$brief" "direct-PR brief was not scaffolded"
+  assert_grep "Delivery contract: mode=direct-PR" "$brief" \
+    "direct-PR brief did not declare its own delivery mode"
+  assert_no_grep "execute the targeted tests that cover the files you changed" "$brief" \
     "direct-PR brief must not carry the no-mistakes-only targeted-test requirement"
 
   id="brief-targeted-tests-e3"
   FM_HOME="$home" "$ROOT/bin/fm-brief.sh" "$id" some-proj --mode local-only >/dev/null 2>&1
-  assert_no_grep "execute the targeted tests that cover the files you changed" "$home/data/$id/brief.md" \
+  brief="$home/data/$id/brief.md"
+  assert_present "$brief" "local-only brief was not scaffolded"
+  assert_grep "Delivery contract: mode=local-only" "$brief" \
+    "local-only brief did not declare its own delivery mode"
+  assert_no_grep "execute the targeted tests that cover the files you changed" "$brief" \
     "local-only brief must not carry the no-mistakes-only targeted-test requirement"
   pass "fm-brief.sh: no-mistakes DOD requires targeted tests and forbids the full local sweep"
 }
@@ -758,6 +766,9 @@ test_background_job_and_gate_are_explicit_status_cases() {
   FM_SECONDMATE_CHARTER='x' FM_HOME="$home" \
     "$ROOT/bin/fm-brief.sh" brief-bgjob-f3 --secondmate --no-projects >/dev/null 2>&1
   brief="$home/data/brief-bgjob-f3/brief.md"
+  assert_present "$brief" "secondmate charter was not scaffolded"
+  assert_grep "States: working, needs-decision, blocked," "$brief" \
+    "secondmate charter did not render its own status-state list"
   assert_no_grep "A long-running background job you started and are waiting on" "$brief" \
     "secondmate charter status section changed; it must remain untouched"
   pass "fm-brief.sh: background jobs and parked gates are explicit paused/needs-decision status cases"
