@@ -38,7 +38,16 @@ fm_concurrency_cap_value() {
     FM_CONCURRENCY_CAP_ERROR="must be a regular file, not a symlink or special file"
     return 1
   fi
-  value=$(tr -d '[:space:]' < "$path" 2>/dev/null || true)
+  value=$(<"$path") || {
+    # shellcheck disable=SC2034 # Public error consumed by the caller after a direct (non-subshell) call.
+    FM_CONCURRENCY_CAP_ERROR="could not be read"
+    return 1
+  }
+  # Only surrounding whitespace is stripped. Whitespace *inside* the value
+  # keeps it malformed, so a multi-line or multi-word file is refused below
+  # rather than silently concatenated into a number nobody wrote.
+  value=${value#"${value%%[![:space:]]*}"}
+  value=${value%"${value##*[![:space:]]}"}
   case "$value" in
     ''|0|*[!0-9]*|0[0-9]*)
       # shellcheck disable=SC2034 # Public error consumed by the caller after a direct (non-subshell) call.
@@ -51,15 +60,18 @@ fm_concurrency_cap_value() {
 }
 
 # fm_concurrency_cap_current_count <state-dir>
-# Counts this home's in-flight (untorn-down) tasks: one state/*.meta file
-# per task, removed by teardown, so a task still holds a slot until its work
-# lands or it is reaped. Callers only invoke this for a task id that has no
-# meta file of its own yet, so that id is never double-counted against
-# itself.
+# Counts this home's in-flight (untorn-down) tasks that consume THIS machine's
+# memory: one state/*.meta file per task, removed by teardown, so a task still
+# holds a slot until its work lands or it is reaped. A remote secondmate route
+# records its metadata in this home but runs its process on the remote host, so
+# a meta carrying remote_host= is skipped, the same way the secondmate liveness
+# sweep tells the two apart. Callers only invoke this for a task id that has no
+# meta file of its own yet, so that id is never double-counted against itself.
 fm_concurrency_cap_current_count() {
   local state_dir=$1 count=0 meta
   for meta in "$state_dir"/*.meta; do
     [ -e "$meta" ] || continue
+    grep -q '^remote_host=.' "$meta" 2>/dev/null && continue
     count=$((count + 1))
   done
   printf '%s\n' "$count"

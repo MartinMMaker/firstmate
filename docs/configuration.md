@@ -164,7 +164,7 @@ The helper's header owns exact parsing, publication, and report output mechanics
 
 `config/concurrency-cap` bounds how many work streams this home spawns at once: a ship or scout crewmate, or a local secondmate, each holding a process that measurably costs hundreds of megabytes of resident memory on the launching machine.
 [`bin/fm-spawn.sh`](../bin/fm-spawn.sh) is the single choke point every such spawn passes through, and it is the only place the cap is enforced; there is no separate policy layer, wrapper, or daemon.
-Absent or `6` (the default the captain set after this laptop lost several in-flight validation runs to out-of-memory kills from unbounded concurrency) is the cap when the file is missing.
+When the file is absent the cap is `6`, the default the captain set after this laptop lost several in-flight validation runs to out-of-memory kills from unbounded concurrency.
 A present file must contain one positive whole number and nothing else, with any surrounding whitespace stripped; any other content is an actionable refusal naming the file and the reason, never a silent fallback to the default.
 [`bin/fm-concurrency-cap-lib.sh`](../bin/fm-concurrency-cap-lib.sh) owns parsing that value and counting this home's current in-flight tasks.
 A task counts as in-flight for as long as its `state/<id>.meta` file exists; teardown removes that file, so a task holds its slot from spawn through landing, not merely while its process is briefly busy.

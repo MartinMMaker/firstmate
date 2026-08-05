@@ -111,6 +111,53 @@ test_invalid_cap_config_is_an_actionable_error() {
   pass "a malformed config/concurrency-cap is an actionable error, not a silent fallback"
 }
 
+test_multi_value_cap_config_is_refused() {
+  local home out
+  home=$(new_home multi-value-cap)
+  printf '1\n2\n' > "$home/config/concurrency-cap"
+  out=$(run_ship_spawn "$home" newid-multivalue-d5a)
+  assert_contains "$out" "config/concurrency-cap" "multi-line config error did not name the file"
+  assert_contains "$out" "positive whole number" "multi-line config error did not explain the required format"
+  assert_not_contains "$out" "no brief at" "a multi-line cap config must be refused, never concatenated into a cap nobody wrote"
+
+  printf '1 2\n' > "$home/config/concurrency-cap"
+  out=$(run_ship_spawn "$home" newid-multivalue-d5b)
+  assert_contains "$out" "positive whole number" "a two-word cap config was not refused"
+  assert_not_contains "$out" "no brief at" "a two-word cap config must be refused rather than concatenated"
+  pass "a config/concurrency-cap holding more than one value is refused, not silently joined"
+}
+
+test_padded_cap_config_is_accepted() {
+  local home out
+  home=$(new_home padded-cap)
+  printf '  3  \n' > "$home/config/concurrency-cap"
+  fill_metas "$home" 3
+  out=$(run_ship_spawn "$home" newid-padded-d5c)
+  assert_contains "$out" "cap is 3" "surrounding whitespace was not stripped from the configured cap"
+  pass "surrounding whitespace around a single cap value is stripped"
+}
+
+test_remote_secondmate_metas_do_not_hold_local_slots() {
+  local home out i
+  home=$(new_home remote-not-counted)
+  fill_metas "$home" 5
+  i=1
+  while [ "$i" -le 3 ]; do
+    fm_write_secondmate_meta "$home/state/remote-$i.meta" "$home/homes/remote-$i" "remote:remote-$i"
+    printf 'remote_host=%s\n' "example.internal" >> "$home/state/remote-$i.meta"
+    i=$((i + 1))
+  done
+  out=$(run_ship_spawn "$home" newid-remote-i10)
+  assert_not_contains "$out" "$CAP_REACHED" "remote secondmate routes run on another machine and must not occupy local cap slots"
+  assert_contains "$out" "no brief at" "spawn under the cap did not proceed to the ordinary next check"
+
+  fill_metas "$home" 6
+  out=$(run_ship_spawn "$home" newid-remote-j11)
+  assert_contains "$out" "$CAP_REACHED" "local work streams at the cap must still be refused alongside remote routes"
+  assert_contains "$out" "6 work stream(s) already running" "the refusal counted remote routes as local work streams"
+  pass "remote secondmate routes are never counted against this machine's local cap"
+}
+
 test_over_cap_overrides_deliberately_and_visibly() {
   local home out
   home=$(new_home over-cap)
@@ -153,6 +200,9 @@ test_below_cap_is_unaffected
 test_default_cap_refuses_at_six_and_names_count_and_cap
 test_configured_cap_is_honored
 test_invalid_cap_config_is_an_actionable_error
+test_multi_value_cap_config_is_refused
+test_padded_cap_config_is_accepted
+test_remote_secondmate_metas_do_not_hold_local_slots
 test_over_cap_overrides_deliberately_and_visibly
 test_respawn_of_existing_id_is_exempt
 test_batch_forwards_over_cap_to_every_pair
