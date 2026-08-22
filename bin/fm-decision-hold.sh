@@ -263,7 +263,12 @@ origin_open_decisions() {  # <origin-id>
   kind=$(meta_value "$meta" kind)
   [ -n "$kind" ] || kind=ship
   if [ "$kind" != secondmate ]; then
-    last=$(last_status_line "$status_file")
+    # last_non_closing_status_line, not last_status_line: a captain-held
+    # transfer or resolved-by-answer close appended AFTER this task's own
+    # done/failed report must never undo the masking below for a different,
+    # uninventoried key that was already silently open before the task
+    # finished (see its definition in fm-classify-lib.sh).
+    last=$(last_non_closing_status_line "$status_file")
     verb=$(status_line_verb "$last")
     case "$verb" in
       done|failed) return 0 ;;

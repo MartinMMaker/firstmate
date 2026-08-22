@@ -351,6 +351,33 @@ status_open_decisions() {  # <status-file>
   printf '%s' "$open"
 }
 
+# The last status line that is not itself a decision-fold CLOSING bookkeeping
+# append: a resolved-by-answer close, or the captain-held transfer
+# fm-decision-hold.sh's `complete` writes into this same file once a decision
+# is durably held. Those closes can only ever retire an already-open key; they
+# never represent new lifecycle activity. A caller deciding "has this task's
+# own terminal done/failed report been superseded by later real work" must not
+# let one inventoried key's bookkeeping close flip that answer for a
+# DIFFERENT, uninventoried key that was quietly open before the task ever
+# reported done/failed - otherwise `complete`'s own transfer, appended strictly
+# after its completeness check passes, becomes the thing that later exposes a
+# stale, never-inventoried decision as a phantom open key.
+last_non_closing_status_line() {  # <status-file>
+  local f=$1 line verb resolve held result=''
+  [ -f "$f" ] && [ -r "$f" ] && [ ! -L "$f" ] || return 0
+  resolve=${FM_CLASSIFY_RESOLVE_VERB:-$FM_CLASSIFY_RESOLVE_VERB_DEFAULT}
+  held=${FM_CLASSIFY_CAPTAIN_HELD_VERB:-$FM_CLASSIFY_CAPTAIN_HELD_VERB_DEFAULT}
+  while IFS= read -r line || [ -n "$line" ]; do
+    [ -n "${line//[[:space:]]/}" ] || continue
+    verb=$(status_line_verb "$line")
+    case "$verb" in
+      "$resolve"|"$held") continue ;;
+    esac
+    result=$line
+  done < "$f"
+  printf '%s' "$result"
+}
+
 # Fleet-wide wrapper around status_open_decisions: scans every task's status
 # log under <state> and prefixes each still-open decision with its owning task
 # id, so a per-wake or per-session surface can print the consolidated open set

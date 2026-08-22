@@ -441,6 +441,99 @@ test_terminal_single_owner_status_decision_does_not_block_empty_inventory() {
   pass "terminal single-owner stale status decisions do not block empty inventory"
 }
 
+# Reproduces a phantom "default" key surviving into verify: an earlier, already
+# resolved captain decision from a DIFFERENT origin routed follow-up work to
+# this task, and this task's own crewmate recorded that as a plain unkeyed
+# "blocked:" line rather than a decision it owns - so it folds to key "default"
+# and nothing in this task's own status log ever closes it. That stale entry is
+# harmless as long as it stays masked by the task's own later "done:" report
+# (see test_terminal_single_owner_status_decision_does_not_block_empty_inventory
+# above), but complete()'s own captain-held transfer for the task's REAL
+# decisions is appended strictly AFTER that "done:" line - and before the fix,
+# origin_open_decisions took the raw last line of the file, so that transfer
+# became the new "last line", the masking stopped applying, and the very next
+# verify (the gate bin/fm-teardown.sh calls) saw the stale "default" entry as a
+# brand-new decision outside the reviewed inventory.
+test_stale_default_from_earlier_routed_decision_stays_masked_after_transfer() {
+  local home id open
+  home=$(make_home stale-default-after-transfer)
+  id=sample-mixed-review
+  mkdir -p "$home/data/$id"
+  tasks_in "$home" add "$id" "Investigate sample mixed findings" --kind scout --repo sample --start >/dev/null \
+    || fail "could not create investigation backlog fixture"
+  write_origin_meta "$home" "$id"
+  cat > "$home/state/$id.status" <<'EOF'
+blocked: waiting on sample-earlier-review-decision-route to close
+needs-decision [key=alpha]: choose sample option one or two
+needs-decision [key=beta]: choose sample scope wide or narrow
+needs-decision [key=gamma]: confirm no regression against the sample spec
+done: report and visual review complete
+EOF
+  cat > "$home/data/$id/report.md" <<'EOF'
+# Sample mixed review
+
+Three choices remain unresolved for this investigation: alpha, beta, and gamma.
+EOF
+  open=$(bash -c '. "$1"; status_open_decisions "$2"' _ \
+    "$ROOT/bin/fm-classify-lib.sh" "$home/state/$id.status")
+  assert_contains "$open" "default" "fixture must retain the stale unkeyed blocked entry"
+
+  run_decisions "$home" hold "$id" alpha \
+    --title "Choose sample alpha" --reason "captain alpha choice pending" --repo sample >/dev/null \
+    || fail "could not register alpha hold"
+  run_decisions "$home" hold "$id" beta \
+    --title "Choose sample beta" --reason "captain beta choice pending" --repo sample >/dev/null \
+    || fail "could not register beta hold"
+  run_decisions "$home" hold "$id" gamma \
+    --title "Choose sample gamma" --reason "captain gamma choice pending" --repo sample >/dev/null \
+    || fail "could not register gamma hold"
+
+  run_decisions "$home" complete "$id" alpha beta gamma >/dev/null \
+    || fail "completion refused despite the stale unkeyed decision being masked by the task's own done report"
+  assert_grep "decisions_reviewed=1" "$home/state/$id.meta" "completion attestation missing"
+  assert_grep "decision_keys=alpha,beta,gamma" "$home/state/$id.meta" "decision inventory was not deterministic"
+
+  run_decisions "$home" verify "$id" > "$home/verify.out" 2> "$home/verify.err" \
+    || fail "verify reported a phantom open decision from an earlier routed identity: $(cat "$home/verify.err")"
+  assert_contains "$(cat "$home/verify.out")" "verified: $id" "verify did not report success"
+
+  run_teardown "$home" "$id" >/dev/null 2> "$home/teardown.err" \
+    || fail "teardown blocked on a closed inventory with no real open decisions: $(cat "$home/teardown.err")"
+  pass "a stale unkeyed decision masked by a task's own done report stays masked after its real decisions transfer to durable holds"
+}
+
+# The fix above must not resurrect the done/failed masking for decision-fold
+# activity that genuinely follows a task's own done report - only bookkeeping
+# closes (resolved/captain-held) are transparent to it.
+test_genuine_status_activity_after_done_still_blocks_completion() {
+  local home id
+  home=$(make_home genuine-reopen-after-done)
+  id=sample-reopened-review
+  mkdir -p "$home/data/$id"
+  tasks_in "$home" add "$id" "Investigate sample reopened finding" --kind scout --repo sample --start >/dev/null \
+    || fail "could not create investigation backlog fixture"
+  write_origin_meta "$home" "$id"
+  cat > "$home/state/$id.status" <<'EOF'
+needs-decision [key=alpha]: choose sample option one or two
+done: report and visual review complete
+blocked: a new unrelated captain choice surfaced after the report was filed
+EOF
+  cat > "$home/data/$id/report.md" <<'EOF'
+# Sample reopened review
+
+One choice remains unresolved: alpha.
+EOF
+  run_decisions "$home" hold "$id" alpha \
+    --title "Choose sample alpha" --reason "captain alpha choice pending" --repo sample >/dev/null \
+    || fail "could not register alpha hold"
+  if run_decisions "$home" complete "$id" alpha \
+    > "$home/complete.out" 2> "$home/complete.err"; then
+    fail "completion succeeded despite genuinely new status activity after the task's own done report"
+  fi
+  assert_grep "default" "$home/complete.err" "the genuinely reopened decision was not the one blocking completion"
+  pass "decision-fold activity that genuinely follows a task's own done report still blocks completion"
+}
+
 test_secondmate_hold_stays_in_authoritative_home() {
   local parent mate origin hold json
   parent=$(make_home main-routing)
@@ -1269,6 +1362,8 @@ test_origin_slug_validation_precedes_path_construction
 test_visual_review_uses_shared_completion_owner
 test_none_inventory_and_resolved_prose_do_not_create_holds
 test_terminal_single_owner_status_decision_does_not_block_empty_inventory
+test_stale_default_from_earlier_routed_decision_stays_masked_after_transfer
+test_genuine_status_activity_after_done_still_blocks_completion
 test_secondmate_hold_stays_in_authoritative_home
 test_resolve_matches_quoted_blocked_by_edges
 test_bound_channel_answers_close_their_holds_at_answer_time
