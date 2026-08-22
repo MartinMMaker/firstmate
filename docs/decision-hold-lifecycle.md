@@ -21,6 +21,7 @@ For an open keyed status decision, it appends a `captain-held [key=<key>]: ...` 
 `bin/fm-classify-lib.sh` recognizes that transfer as closing the live status copy without claiming that the captain has answered it.
 
 Scout teardown calls the script's read-only `verify` subcommand after checking for the report and before removing any source state.
+`verify` masks a task's stale, uninventoried status-log decisions behind its own terminal done/failed report using `fm-classify-lib.sh`'s `last_non_closing_status_line`, not the raw last status line, so `complete`'s own captain-held transfer for that task's real decision keys can never be mistaken for new status-log activity that should unmask a different, uninventoried key.
 The `--force` path remains the explicit captain-approved discard escape hatch.
 
 The `resolve`, `answer`, and `decline` subcommands close active holds, while `repair` attests a hold already closed outside the script.
@@ -89,6 +90,7 @@ Plural blocker-readiness and mixed-home projection verification date: 2026-07-22
 Unrouted close-path verification date: 2026-08-13.
 Answer-time closure verification date: 2026-08-16.
 Cross-origin answer-time closure verification date: 2026-08-19.
+Stale uninventoried decision masking-after-transfer regression verification date: 2026-08-22.
 
 The focused end-to-end regression uses only synthetic `sample` identities and decision text.
 It begins with a completed investigation and visual review whose genuine unresolved choice exists only in the report.
@@ -109,6 +111,10 @@ A replayed delivery closes nothing new and is not rejected as a different decisi
 A separate regression drives the real `fm-send` over a stubbed transport to prove the chat channel reaches the same intake for a decision already transferred to its hold, which the status ledger alone can no longer close.
 The cross-origin regression drives a bound source through the real runner and adapter interface, closes full-identity holds from different origins, and proves that over-limit, malformed, non-decision, routed-work, absent-hold, and replayed answers all fail or skip without weakening the existing guards.
 
+A further regression reproduces a phantom stale decision surviving into `verify` after `complete`'s own transfer: an earlier, already resolved captain decision from a different origin routed follow-up work to a task, and that task's own crewmate logged the routing as a plain unkeyed `blocked:` status line that folds to key `default` and is never itself closed.
+That entry stays masked by the task's own later done report, and the regression proves the masking survives `complete` appending its captain-held transfer for the task's real decision keys immediately after that done line, so `verify` and the teardown gate that calls it before cleanup no longer see the stale `default` key as a new phantom.
+A companion regression proves genuinely new status-log activity occurring after a task's own done report still blocks completion, so the fix only widens the masking to bookkeeping closes and does not regress detection of real reopened decisions.
+
 The final verification commands and their exact summarized outputs follow.
 
 ```text
@@ -123,6 +129,8 @@ ok - completion and verification validate origins before constructing paths
 ok - ended visual review follows the same decision-hold completion owner
 ok - resolved findings and decision-like prose do not create false holds
 ok - terminal single-owner stale status decisions do not block empty inventory
+ok - a stale unkeyed decision masked by a task's own done report stays masked after its real decisions transfer to durable holds
+ok - decision-fold activity that genuinely follows a task's own done report still blocks completion
 ok - main-home and secondmate-home captain holds remain correctly routed
 ok - resolve matches first/middle/last in quoted blocked_by and rejects a genuinely absent id
 ok - a bound channel's captured answers close their captain holds at answer time
@@ -157,7 +165,7 @@ $ bin/fm-lint.sh
 fm-lint.sh: ShellCheck 0.11.0 (pinned 0.11.0)
 
 $ bin/fm-doc-audience-check.sh
-fm-doc-audience-check: ok surfaces=68 local_links=253
+fm-doc-audience-check: ok surfaces=69 local_links=255
 
 $ git diff --check
 (no output)
